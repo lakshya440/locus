@@ -1,0 +1,4 @@
+Traceback (most recent call last):
+  File "/Users/lakshyasharma/Documents/locus/boulder/server.py", line 164, in _run_job
+    raise ValueError("enter the image resolution (m/px) or upload its PDS4 .xml label")
+ValueError: enter the image resolution (m/px) or upload its PDS4 .xml label

@@ -1,0 +1,12 @@
+# Local environments and caches
+.venv/
+__pycache__/
+*.py[cod]
+
+# Downloaded datasets, lunar source imagery, and model weights
+/data/
+/models/
+
+# Per-run uploads and generated analysis outputs
+/outputs/uploads/
+/outputs/eval/

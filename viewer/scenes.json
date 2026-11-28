@@ -1,0 +1,17 @@
+{
+  "scenes": [
+    {
+      "name": "vikram_site",
+      "title": "Chandrayaan-3 landing area",
+      "short": "Landing area",
+      "markers": [{"x": 2056, "y": 2041, "label": "Vikram lander (bright point, long shadow)"}],
+      "jpeg_quality": 80
+    },
+    {
+      "name": "crater_wall",
+      "title": "Crater wall boulder field",
+      "short": "Crater wall",
+      "jpeg_quality": 80
+    }
+  ]
+}

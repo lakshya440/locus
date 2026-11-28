@@ -1,0 +1,70 @@
+"""Analyse a window of a Chandrayaan-2 OHRC frame hosted on Hugging Face, or a local image.
+
+  # window of an OHRC frame streamed from HF (resolution/geo from its PDS4 label)
+  python -m boulder.run_scene --name vikram_site --line 48378 --sample 5911 --size 4096
+
+  # any local image (PNG/JPG/TIFF) at a known resolution
+  python -m boulder.run_scene --name my_scene --image path/to/image.tif --m-per-px 0.5
+
+Outputs go to outputs/scenes/<name>/ (image.jpg, detections.csv/.geojson, hazard.png, scene.json).
+"""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+from .analyze import analyze, load_image
+from .detector import BoulderDetector, ROOT
+from .ohrc import pixel_to_latlon, read_label, read_window
+
+DEFAULT_PRODUCT = ("ch2_ohr_ncp_20230823T1647285085_d_img_n18/data/calibrated/20230823/"
+                   "ch2_ohr_ncp_20230823T1647285085_d_img_n18.img")
+
+
+def run_ohrc(name, product, line, sample, size, detector, title=None, markers=None):
+    label = read_label(product)
+    l0 = max(0, min(label.lines - size, line - size // 2))
+    s0 = max(0, min(label.samples - size, sample - size // 2))
+    img = read_window(label, l0, size, s0, size)
+    print(f"[{name}] lines {l0}:{l0 + size}, samples {s0}:{s0 + size} @ {label.m_per_px} m/px")
+    meta = dict(product=label.product, start_time=label.start_time, sun_elevation_deg=label.sun_elevation_deg,
+                sun_azimuth_deg=label.sun_azimuth_deg, source="Chandrayaan-2 OHRC (ISRO), via HF kallmesid/raw-lunar-ohrc",
+                window=dict(line0=l0, sample0=s0))
+    geo = (lambda ln, sm: pixel_to_latlon(label, ln + l0, sm + s0)) if label.corners else None
+    return analyze(img, label.m_per_px, ROOT / "outputs" / "scenes" / name, detector, name=name,
+                   title=title or name, meta=meta, geo=geo, markers=markers, progress=True)
+
+
+def run_image(name, path, m_per_px, detector, title=None):
+    img = load_image(Path(path))
+    return analyze(img, m_per_px, ROOT / "outputs" / "scenes" / name, detector, name=name,
+                   title=title or Path(path).stem, meta=dict(product=Path(path).name, source="user image"),
+                   progress=True)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--name", required=True)
+    ap.add_argument("--title")
+    ap.add_argument("--weights", choices=["finetuned", "hf"], default="finetuned")
+    ap.add_argument("--image", help="local PNG/JPG/TIFF instead of an OHRC frame")
+    ap.add_argument("--m-per-px", type=float, help="resolution of --image in metres per pixel")
+    ap.add_argument("--product", default=DEFAULT_PRODUCT)
+    ap.add_argument("--line", type=int, help="centre line in the OHRC frame")
+    ap.add_argument("--sample", type=int, help="centre sample in the OHRC frame")
+    ap.add_argument("--size", type=int, default=4096)
+    a = ap.parse_args()
+    det = BoulderDetector(weights=a.weights)
+    if a.image:
+        if not a.m_per_px:
+            ap.error("--m-per-px is required with --image")
+        s = run_image(a.name, a.image, a.m_per_px, det, a.title)
+    else:
+        if a.line is None or a.sample is None:
+            ap.error("--line and --sample are required for OHRC frames")
+        s = run_ohrc(a.name, a.product, a.line, a.sample, a.size, det, a.title)
+    print(f"[{a.name}] {len(s['boulders'])} boulders, hazard {s['summary']}, {s['runtime_s']} s")
+
+
+if __name__ == "__main__":
+    main()

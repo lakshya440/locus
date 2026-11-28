@@ -1,0 +1,565 @@
+<title>Lunar Boulder Hazard Map</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: mission-console split — large pannable image on the left, control + readout rail on the right; stacks on phones. */
+:root {
+  --bg: #eef0f3; --panel: #ffffff; --line: #d5d9e0; --fg: #1b2230; --muted: #5d6779;
+  --accent: #3b5bdb; --accent-soft: #e3e8fb;
+  --safe: #2f9e44; --caution: #e8a10c; --unsafe: #e03131;
+  --img-bg: #0d1016;
+  --f-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --f-body: "Inter", system-ui, -apple-system, sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0f131a; --panel: #171c25; --line: #2a3140; --fg: #e4e8ef; --muted: #8f99ab;
+  --accent: #7c9cff; --accent-soft: #1f2840;
+  --safe: #51cf66; --caution: #fcc419; --unsafe: #ff6b6b; --img-bg: #07090d; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #0f131a; --panel: #171c25; --line: #2a3140; --fg: #e4e8ef; --muted: #8f99ab;
+  --accent: #7c9cff; --accent-soft: #1f2840;
+  --safe: #51cf66; --caution: #fcc419; --unsafe: #ff6b6b; --img-bg: #07090d; color-scheme: dark }
+
+html, body { height: 100%; }
+body { background: var(--bg); color: var(--fg); font: 14px/1.5 var(--f-body); }
+.wrap { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 14px 20px; max-width: 1600px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 20px; }
+h1 { font: 600 1.35rem/1.2 var(--f-display); margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
+.sub { color: var(--muted); font-size: 0.85rem; }
+.mono { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+.main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 12px; align-items: start; }
+@media (max-width: 900px) { .main { grid-template-columns: minmax(0, 1fr); } }
+
+.stage { position: relative; background: var(--img-bg); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; height: min(78vh, 900px); min-height: 360px; touch-action: none; }
+@media (max-width: 900px) { .stage { height: 70vh; } }
+canvas#view { width: 100%; height: 100%; display: block; cursor: grab; }
+canvas#view.dragging { cursor: grabbing; }
+.toolbar { position: absolute; top: 10px; left: 10px; display: flex; gap: 6px; flex-wrap: wrap; }
+.toolbar button, .seg button { font: 500 12px var(--f-body); border: 1px solid rgba(255,255,255,.18); background: rgba(13,16,22,.78); color: #e8ecf3; padding: 5px 10px; border-radius: 6px; cursor: pointer; }
+.toolbar button:hover { background: rgba(40,48,64,.9); }
+.toolbar button[aria-pressed="true"] { background: #3b5bdb; border-color: #3b5bdb; }
+.scalebar { position: absolute; left: 12px; bottom: 12px; color: #e8ecf3; font: 11px var(--f-mono); text-shadow: 0 1px 2px #000; }
+.scalebar i { display: block; height: 4px; border: 2px solid #e8ecf3; border-top: 0; margin-top: 2px; }
+.north { position: absolute; right: 12px; bottom: 12px; color: #e8ecf3; font: 11px var(--f-mono); text-align: right; text-shadow: 0 1px 2px #000; }
+.tip { position: absolute; pointer-events: none; background: rgba(13,16,22,.94); color: #e8ecf3; border: 1px solid rgba(255,255,255,.15); border-radius: 6px; padding: 7px 9px; font: 12px/1.45 var(--f-mono); white-space: nowrap; z-index: 5; }
+.tip b { font-family: var(--f-body); font-weight: 600; }
+
+.rail { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.card h2 { font: 600 0.78rem/1 var(--f-display); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 0; }
+.bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--line); }
+.bar span { display: block; height: 100%; transition: width .2s; }
+.legend { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.legend div { display: flex; flex-direction: column; gap: 1px; }
+.legend .k { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.legend .k::before { content: ""; width: 9px; height: 9px; border-radius: 2px; background: var(--c); }
+.legend .v { font: 600 1.1rem var(--f-mono); font-variant-numeric: tabular-nums; }
+.stats { display: grid; grid-template-columns: 1fr auto; gap: 3px 12px; font-size: 13px; }
+.stats dt { color: var(--muted); } .stats dd { margin: 0; text-align: right; font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+
+.ctl { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center; }
+.ctl label { font-size: 13px; }
+.ctl output { font: 12px var(--f-mono); color: var(--accent); font-variant-numeric: tabular-nums; }
+.ctl input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); margin: 0; }
+.ctl small { grid-column: 1 / -1; color: var(--muted); font-size: 11.5px; line-height: 1.35; }
+.seg { display: flex; gap: 6px; flex-wrap: wrap; }
+.seg button { background: var(--accent-soft); color: var(--fg); border-color: var(--line); }
+.seg button[aria-pressed="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }
+.group-title { font: 600 12px var(--f-body); color: var(--fg); margin-top: 2px; }
+.ramp { height: 8px; border-radius: 4px; background: linear-gradient(90deg, #6741d9, #1c7ed6, #12b886, #fab005); }
+.ramp-l { display: flex; justify-content: space-between; font: 11px var(--f-mono); color: var(--muted); }
+select { font: 13px var(--f-body); padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); max-width: 100%; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.eval { overflow-x: auto; }
+.eval table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+.eval th, .eval td { padding: 5px 6px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.eval th:first-child, .eval td:first-child { text-align: left; }
+.eval th { color: var(--muted); font-weight: 500; font-size: 11.5px; }
+.eval tr.best td { font-weight: 600; }
+.note { color: var(--muted); font-size: 12px; line-height: 1.45; margin: 0; }
+.below { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 12px; }
+@media (max-width: 900px) { .below { grid-template-columns: minmax(0, 1fr); } }
+svg text { fill: var(--muted); font: 10px var(--f-mono); }
+.drop { border: 1.5px dashed var(--line); border-radius: 8px; padding: 14px 10px; text-align: center; color: var(--muted); font-size: 13px; cursor: pointer; transition: border-color .15s, background .15s; }
+.drop:hover, .drop.over { border-color: var(--accent); background: var(--accent-soft); color: var(--fg); }
+.drop b { color: var(--fg); font-weight: 600; }
+.files { font: 12px var(--f-mono); color: var(--fg); word-break: break-all; }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.field label { font-size: 12px; color: var(--muted); }
+.field input { font: 13px var(--f-mono); padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); width: 100%; box-sizing: border-box; }
+.btn { font: 600 13px var(--f-body); padding: 8px 12px; border-radius: 6px; border: 0; background: var(--accent); color: #fff; cursor: pointer; }
+.btn:disabled { opacity: .5; cursor: default; }
+.prog { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.prog span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s; }
+.msg { font-size: 12.5px; color: var(--muted); }
+.msg.err { color: var(--unsafe); }
+.warn { border-left: 3px solid var(--caution); background: var(--accent-soft); padding: 6px 9px; border-radius: 4px; font-size: 12.5px; }
+.dl { display: flex; gap: 10px; flex-wrap: wrap; font-size: 13px; }
+.dl a { color: var(--accent); }
+@media (prefers-reduced-motion: reduce) { .bar span { transition: none; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <div>
+      <h1 id="title">Lunar Boulder Hazard Map</h1>
+      <div class="sub" id="subtitle"></div>
+    </div>
+    <div class="seg" id="sceneSel" role="group" aria-label="Scene"></div>
+  </header>
+
+  <div class="main">
+    <div class="stage" id="stage">
+      <canvas id="view" aria-label="Orbital image with boulder detections and hazard overlay"></canvas>
+      <div class="toolbar">
+        <button id="tHaz" aria-pressed="true">Hazard</button>
+        <button id="tBox" aria-pressed="true">Boulders</button>
+        <button id="tSite" aria-pressed="true">Best site</button>
+        <button id="tFit">Fit</button>
+        <button id="tIn" aria-label="Zoom in">+</button>
+        <button id="tOut" aria-label="Zoom out">−</button>
+      </div>
+      <div class="scalebar" id="scalebar"><span></span><i></i></div>
+      <div class="north" id="north"></div>
+      <div class="tip" id="tip" hidden></div>
+    </div>
+
+    <div class="rail">
+      <form class="card" id="upCard" hidden>
+        <h2>Analyse an image</h2>
+        <div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose image files">
+          <b>Drop a lunar image</b> or click to choose<br>PNG, JPG, TIFF, or OHRC .img + .xml
+        </div>
+        <input type="file" id="upFiles" multiple accept=".png,.jpg,.jpeg,.tif,.tiff,.img,.xml" hidden>
+        <div class="files" id="upList"></div>
+        <div class="row2">
+          <div class="field"><label for="upRes">Resolution (m/px)</label><input id="upRes" type="number" step="0.01" min="0.01" placeholder="e.g. 0.25"></div>
+          <div class="field"><label for="upTitle">Name</label><input id="upTitle" type="text" placeholder="optional"></div>
+        </div>
+        <small class="msg">Needed for metre sizes. Leave empty when a PDS4 .xml label is included.</small>
+        <button class="btn" id="upGo" type="submit" disabled>Analyse</button>
+        <div class="prog" id="upProg" hidden><span></span></div>
+        <div class="msg" id="upMsg"></div>
+      </form>
+      <div class="card">
+        <h2>Terrain classification</h2>
+        <div class="bar"><span id="bSafe" style="background:var(--safe)"></span><span id="bCau" style="background:var(--caution)"></span><span id="bUns" style="background:var(--unsafe)"></span></div>
+        <div class="legend">
+          <div style="--c:var(--safe)"><span class="k">Safe</span><span class="v" id="pSafe">–</span></div>
+          <div style="--c:var(--caution)"><span class="k">Caution</span><span class="v" id="pCau">–</span></div>
+          <div style="--c:var(--unsafe)"><span class="k">Unsafe</span><span class="v" id="pUns">–</span></div>
+        </div>
+        <dl class="stats">
+          <dt>Boulders counted (conf ≥ threshold)</dt><dd id="sN">–</dd>
+          <dt>Largest boulder</dt><dd id="sMax">–</dd>
+          <dt>Mean density</dt><dd id="sDen">–</dd>
+          <dt>Best landing point (clear radius)</dt><dd id="sSite">–</dd>
+        </dl>
+        <div id="warns" style="display:flex;flex-direction:column;gap:6px"></div>
+        <div class="dl" id="dls"></div>
+      </div>
+
+      <div class="card">
+        <h2>Thresholds</h2>
+        <div class="seg" id="presets" role="group" aria-label="Vehicle preset">
+          <button data-p="lander" aria-pressed="true">Lander</button>
+          <button data-p="rover" aria-pressed="false">Rover</button>
+        </div>
+        <div class="ctl"><label for="conf">Min. detection confidence</label><output id="oConf"></output>
+          <input type="range" id="conf" min="0.2" max="0.95" step="0.01">
+          <small>Detections below this are hidden and ignored by the hazard map.</small></div>
+        <div class="group-title">Boulder size</div>
+        <div class="ctl"><label for="dCau">Caution if boulder ≥</label><output id="oDCau"></output>
+          <input type="range" id="dCau" min="0.5" max="5" step="0.1"></div>
+        <div class="ctl"><label for="dUns">Unsafe if boulder ≥</label><output id="oDUns"></output>
+          <input type="range" id="dUns" min="0.5" max="8" step="0.1"></div>
+        <div class="group-title">Boulder density</div>
+        <div class="ctl"><label for="nCau">Caution if ≥ per 100 m²</label><output id="oNCau"></output>
+          <input type="range" id="nCau" min="0.2" max="10" step="0.1"></div>
+        <div class="ctl"><label for="nUns">Unsafe if ≥ per 100 m²</label><output id="oNUns"></output>
+          <input type="range" id="nUns" min="0.2" max="15" step="0.1"></div>
+        <div class="group-title">Geometry</div>
+        <div class="ctl"><label for="cell">Grid cell</label><output id="oCell"></output>
+          <input type="range" id="cell" min="1" max="20" step="0.5"></div>
+        <div class="ctl"><label for="foot">Footprint radius</label><output id="oFoot"></output>
+          <input type="range" id="foot" min="0.5" max="15" step="0.5">
+          <small>Boulders within this distance of a cell centre count toward that cell.</small></div>
+      </div>
+
+      <div class="card">
+        <h2>Detection confidence</h2>
+        <div class="ramp"></div>
+        <div class="ramp-l"><span id="rLo">0.20</span><span>box colour</span><span>1.00</span></div>
+        <p class="note">Hover a box for its confidence, diameter and coordinates. Hover elsewhere for the cell's hazard figures.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="below">
+    <div class="card">
+      <h2>Detector accuracy on unseen images</h2>
+      <div class="eval" id="evalTable"></div>
+      <p class="note" id="evalNote"></p>
+    </div>
+    <div class="card">
+      <h2>Size–frequency (this scene)</h2>
+      <div id="sfd"></div>
+      <p class="note" id="sceneNote"></p>
+    </div>
+  </div>
+</div>
+
+<script>
+const DATA = /*__DATA__*/null;
+
+const PRESETS = {
+  lander: { cell_m: 5, footprint_m: 5, d_caution: 1.0, d_unsafe: 2.0, dens_caution: 1.0, dens_unsafe: 3.0 },
+  rover:  { cell_m: 2, footprint_m: 1.5, d_caution: 0.8, d_unsafe: 1.5, dens_caution: 2.0, dens_unsafe: 5.0 },
+};
+const $ = id => document.getElementById(id);
+const cv = $("view"), ctx = cv.getContext("2d");
+const stage = $("stage");
+let scene, img, B = [], params, grid = null, site = null;
+let view = { s: 1, x: 0, y: 0 };
+let show = { haz: true, box: true, site: true };
+let hazCanvas = document.createElement("canvas");
+
+const SW = () => scene.width || scene.window.size, SH = () => scene.height || scene.window.size;
+function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+function confColor(c, a = 1) {
+  const stops = [[0.2, [103, 65, 217]], [0.45, [28, 126, 214]], [0.7, [18, 184, 134]], [1.0, [250, 176, 5]]];
+  c = Math.max(0.2, Math.min(1, c));
+  for (let i = 1; i < stops.length; i++) if (c <= stops[i][0]) {
+    const [c0, a0] = stops[i - 1], [c1, a1] = stops[i], t = (c - c0) / (c1 - c0);
+    return `rgba(${a0.map((v, k) => Math.round(v + (a1[k] - v) * t)).join(",")},${a})`;
+  }
+}
+
+/* ---------- hazard model (mirrors boulder/hazard.py) ---------- */
+function computeHazard() {
+  const m = scene.m_per_px, p = params;
+  const rows = Math.ceil(SH() * m / p.cell_m), cols = Math.ceil(SW() * m / p.cell_m);
+  const maxd = new Float32Array(rows * cols), cnt = new Float32Array(rows * cols), area = new Float32Array(rows * cols);
+  const R = p.footprint_m, reach = Math.ceil(R / p.cell_m) + 1;
+  let n = 0, big = 0;
+  for (const b of B) {
+    if (b[5] < p.conf_thr) continue;
+    n++; big = Math.max(big, b[4]);
+    const xm = b[0] * m, ym = b[1] * m, d = b[4];
+    const c0 = Math.floor(xm / p.cell_m), r0 = Math.floor(ym / p.cell_m), rr = (R + d / 2) ** 2;
+    for (let r = Math.max(0, r0 - reach); r < Math.min(rows, r0 + reach + 1); r++) {
+      const cy = (r + 0.5) * p.cell_m;
+      for (let c = Math.max(0, c0 - reach); c < Math.min(cols, c0 + reach + 1); c++) {
+        const cx = (c + 0.5) * p.cell_m;
+        if ((xm - cx) ** 2 + (ym - cy) ** 2 <= rr) {
+          const k = r * cols + c; cnt[k]++; area[k] += Math.PI * d * d / 4; if (d > maxd[k]) maxd[k] = d;
+        }
+      }
+    }
+  }
+  const disc = Math.PI * R * R, cls = new Uint8Array(rows * cols), dens = new Float32Array(rows * cols);
+  const tally = [0, 0, 0];
+  for (let k = 0; k < cls.length; k++) {
+    dens[k] = cnt[k] / disc * 100;
+    let c = 0;
+    if (maxd[k] >= p.d_caution || dens[k] >= p.dens_caution) c = 1;
+    if (maxd[k] >= p.d_unsafe || dens[k] >= p.dens_unsafe) c = 2;
+    cls[k] = c; tally[c]++;
+  }
+  grid = { rows, cols, cls, maxd, dens, cfa: area.map(a => Math.min(1, a / disc)), cnt, n, big, tally };
+  site = bestSite();
+  paintHazard();
+  updateReadouts();
+}
+
+/* largest clear disc: chamfer distance (in cells) from every safe cell to the nearest non-safe cell or edge */
+function bestSite() {
+  const { rows, cols, cls } = grid, INF = 1e9, D = new Float32Array(rows * cols);
+  for (let k = 0; k < D.length; k++) D[k] = cls[k] === 0 ? INF : 0;
+  const a = 1, b = Math.SQRT2;
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    const k = r * cols + c; if (!D[k]) continue;
+    let v = Math.min(D[k], r + 1, c + 1, rows - r, cols - c);
+    if (r > 0) { v = Math.min(v, D[k - cols] + a); if (c > 0) v = Math.min(v, D[k - cols - 1] + b); if (c < cols - 1) v = Math.min(v, D[k - cols + 1] + b); }
+    if (c > 0) v = Math.min(v, D[k - 1] + a);
+    D[k] = v;
+  }
+  let best = -1, bk = -1;
+  for (let r = rows - 1; r >= 0; r--) for (let c = cols - 1; c >= 0; c--) {
+    const k = r * cols + c; if (!D[k]) continue;
+    let v = D[k];
+    if (r < rows - 1) { v = Math.min(v, D[k + cols] + a); if (c < cols - 1) v = Math.min(v, D[k + cols + 1] + b); if (c > 0) v = Math.min(v, D[k + cols - 1] + b); }
+    if (c < cols - 1) v = Math.min(v, D[k + 1] + a);
+    D[k] = v; if (v > best) { best = v; bk = k; }
+  }
+  if (bk < 0) return null;
+  const r = Math.floor(bk / cols), c = bk % cols;
+  const cellPx = params.cell_m / scene.m_per_px;
+  return { x: (c + 0.5) * cellPx, y: (r + 0.5) * cellPx, radius_m: (best - 0.5) * params.cell_m };
+}
+
+function paintHazard() {
+  const { rows, cols, cls } = grid;
+  hazCanvas.width = cols; hazCanvas.height = rows;
+  const hc = hazCanvas.getContext("2d"), id = hc.createImageData(cols, rows);
+  const col = [[47, 158, 68, 70], [240, 160, 12, 120], [224, 49, 49, 135]];
+  for (let k = 0; k < cls.length; k++) id.data.set(col[cls[k]], k * 4);
+  hc.putImageData(id, 0, 0);
+  draw();
+}
+
+/* ---------- rendering ---------- */
+function resize() {
+  const r = stage.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+  draw();
+}
+function fit() {
+  const W = cv.width, H = cv.height, iw = SW(), ih = SH();
+  view.s = Math.min(W / iw, H / ih); view.x = (W - iw * view.s) / 2; view.y = (H - ih * view.s) / 2; draw();
+}
+function draw() {
+  if (!img || !grid) return;
+  const W = cv.width, H = cv.height, dpr = window.devicePixelRatio || 1;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = cssVar("--img-bg"); ctx.fillRect(0, 0, W, H);
+  ctx.setTransform(view.s, 0, 0, view.s, view.x, view.y);
+  ctx.imageSmoothingEnabled = view.s < 1.5;
+  ctx.drawImage(img, 0, 0, SW(), SH());
+  if (show.haz) { ctx.imageSmoothingEnabled = false; const cp = params.cell_m / scene.m_per_px; ctx.drawImage(hazCanvas, 0, 0, grid.cols * cp, grid.rows * cp); }
+  if (show.box) {
+    const lw = Math.max(1, 1.4 * dpr / view.s);
+    ctx.lineWidth = lw;
+    for (const b of B) {
+      if (b[5] < params.conf_thr) continue;
+      ctx.strokeStyle = confColor(b[5], 0.95);
+      ctx.strokeRect(b[0] - b[2] / 2, b[1] - b[3] / 2, b[2], b[3]);
+    }
+  }
+  if (show.site && site) {
+    const r = site.radius_m / scene.m_per_px;
+    ctx.lineWidth = Math.max(1.5, 2.5 * dpr / view.s);
+    ctx.setLineDash([8 / view.s * dpr, 6 / view.s * dpr]);
+    ctx.strokeStyle = "#ffffff"; ctx.beginPath(); ctx.arc(site.x, site.y, Math.max(r, 2), 0, 7); ctx.stroke();
+    ctx.setLineDash([]);
+    const t = 10 * dpr / view.s; ctx.beginPath(); ctx.moveTo(site.x - t, site.y); ctx.lineTo(site.x + t, site.y); ctx.moveTo(site.x, site.y - t); ctx.lineTo(site.x, site.y + t); ctx.stroke();
+  }
+  if (scene.markers) for (const mk of scene.markers) {
+    const t = 26 * dpr / view.s; ctx.lineWidth = Math.max(1.5, 2 * dpr / view.s); ctx.strokeStyle = "#74c0fc";
+    ctx.strokeRect(mk.x - t, mk.y - t, 2 * t, 2 * t);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.font = `${11 * dpr}px JetBrains Mono, monospace`; ctx.fillStyle = "#74c0fc";
+    ctx.fillText(mk.label, (mk.x + t) * view.s + view.x + 4 * dpr, (mk.y - t) * view.s + view.y + 10 * dpr);
+    ctx.setTransform(view.s, 0, 0, view.s, view.x, view.y);
+  }
+  // scale bar
+  const target = 120 * dpr / view.s * scene.m_per_px;
+  const nice = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].reduce((a, v) => v <= target ? v : a, 1);
+  $("scalebar").querySelector("span").textContent = nice >= 1000 ? `${nice / 1000} km` : `${nice} m`;
+  $("scalebar").querySelector("i").style.width = (nice / scene.m_per_px * view.s / dpr) + "px";
+}
+
+/* ---------- readouts ---------- */
+function updateReadouts() {
+  const t = grid.tally, n = t[0] + t[1] + t[2], pc = v => (v / n * 100);
+  $("bSafe").style.width = pc(t[0]) + "%"; $("bCau").style.width = pc(t[1]) + "%"; $("bUns").style.width = pc(t[2]) + "%";
+  $("pSafe").textContent = pc(t[0]).toFixed(1) + "%"; $("pCau").textContent = pc(t[1]).toFixed(1) + "%"; $("pUns").textContent = pc(t[2]).toFixed(1) + "%";
+  $("sN").textContent = grid.n.toLocaleString();
+  $("sMax").textContent = grid.n ? grid.big.toFixed(1) + " m" : "–";
+  const areaM2 = SW() * SH() * scene.m_per_px ** 2;
+  $("sDen").textContent = (grid.n / areaM2 * 100).toFixed(2) + " /100 m²";
+  $("sSite").textContent = site ? `${site.radius_m.toFixed(0)} m` : "none";
+  drawSFD();
+}
+
+function drawSFD() {
+  const ds = B.filter(b => b[5] >= params.conf_thr).map(b => b[4]);
+  const el = $("sfd");
+  if (!ds.length) { el.innerHTML = '<p class="note">No boulders above the confidence threshold.</p>'; return; }
+  const edges = []; for (let d = 0.5; d <= 16; d *= Math.SQRT2) edges.push(d);
+  const pts = edges.map(d => [d, ds.filter(v => v >= d).length]).filter(p => p[1] > 0);
+  const W = 420, H = 190, L = 44, Rt = 10, T = 10, Bt = 30;
+  const lx = v => L + (Math.log10(v) - Math.log10(0.5)) / (Math.log10(16) - Math.log10(0.5)) * (W - L - Rt);
+  const maxN = Math.max(...pts.map(p => p[1])), topY = Math.pow(10, Math.ceil(Math.log10(maxN)));
+  const ly = v => T + (1 - Math.log10(v) / Math.log10(topY)) * (H - T - Bt);
+  let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Cumulative boulder size-frequency">`;
+  for (let e = 0; e <= Math.log10(topY); e++) { const y = ly(10 ** e); s += `<line x1="${L}" x2="${W - Rt}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${L - 6}" y="${y + 3}" text-anchor="end">${10 ** e}</text>`; }
+  for (const d of [0.5, 1, 2, 4, 8, 16]) { const x = lx(d); s += `<line x1="${x}" x2="${x}" y1="${T}" y2="${H - Bt}" stroke="var(--line)"/><text x="${x}" y="${H - Bt + 14}" text-anchor="middle">${d}</text>`; }
+  s += `<text x="${(L + W - Rt) / 2}" y="${H - 2}" text-anchor="middle">diameter D (m)</text>`;
+  s += `<text x="10" y="${(T + H - Bt) / 2}" transform="rotate(-90 10 ${(T + H - Bt) / 2})" text-anchor="middle">N(≥D)</text>`;
+  const thr = [[params.d_caution, "var(--caution)"], [params.d_unsafe, "var(--unsafe)"]];
+  for (const [d, c] of thr) if (d >= 0.5 && d <= 16) s += `<line x1="${lx(d)}" x2="${lx(d)}" y1="${T}" y2="${H - Bt}" stroke="${c}" stroke-dasharray="3 3" stroke-width="1.5"/>`;
+  s += `<polyline fill="none" stroke="var(--accent)" stroke-width="2" points="${pts.map(p => `${lx(p[0])},${ly(p[1])}`).join(" ")}"/>`;
+  for (const p of pts) s += `<circle cx="${lx(p[0])}" cy="${ly(p[1])}" r="2.8" fill="var(--accent)"/>`;
+  el.innerHTML = s + "</svg>";
+}
+
+function renderEval() {
+  const R = DATA.eval;
+  if (!R) { $("evalTable").innerHTML = '<p class="note">No evaluation results bundled.</p>'; return; }
+  const names = { hf_original: "HF model, as released", hf_native: "HF model, native res.", finetuned: "Fine-tuned (used here)" };
+  let h = "<table><thead><tr><th>Model</th><th>AP50</th><th>Precision</th><th>Recall</th><th>F1</th><th>Size MAE</th></tr></thead><tbody>";
+  for (const [k, r] of Object.entries(R.results)) {
+    const t = r.test, q = t.iou50;
+    h += `<tr class="${k === "finetuned" ? "best" : ""}"><td>${names[k] || k}</td><td class="mono">${t.AP50.toFixed(3)}</td><td class="mono">${q.precision.toFixed(2)}</td><td class="mono">${q.recall.toFixed(2)}</td><td class="mono">${q.f1.toFixed(2)}</td><td class="mono">${t.size.mae_m.toFixed(2)} m</td></tr>`;
+  }
+  $("evalTable").innerHTML = h + "</tbody></table>";
+  const any = Object.values(R.results)[0].test;
+  $("evalNote").textContent = `Held-out test split of ${R.dataset}: ${any.n_images} chips, ${any.n_gt} expert-labelled boulders never used for training or tuning. Precision/recall at IoU ≥ 0.5, confidence threshold chosen on the validation split. Size MAE compares detected and labelled diameters of matched boulders. No labelled lunar boulder set exists on Hugging Face, so lunar accuracy is not directly measured.`;
+}
+
+/* ---------- interaction ---------- */
+function toImg(ev) {
+  const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const px = (ev.clientX - r.left) * dpr, py = (ev.clientY - r.top) * dpr;
+  return { x: (px - view.x) / view.s, y: (py - view.y) / view.s, cx: ev.clientX - r.left, cy: ev.clientY - r.top };
+}
+let drag = null;
+cv.addEventListener("pointerdown", e => { drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y }; cv.setPointerCapture(e.pointerId); cv.classList.add("dragging"); });
+cv.addEventListener("pointerup", e => { drag = null; cv.classList.remove("dragging"); });
+cv.addEventListener("pointermove", e => {
+  const dpr = window.devicePixelRatio || 1;
+  if (drag) { view.x = drag.vx + (e.clientX - drag.x) * dpr; view.y = drag.vy + (e.clientY - drag.y) * dpr; draw(); $("tip").hidden = true; return; }
+  hover(e);
+});
+cv.addEventListener("pointerleave", () => $("tip").hidden = true);
+cv.addEventListener("wheel", e => { e.preventDefault(); zoomAt(e, Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+function zoomAt(e, f) {
+  const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const px = e ? (e.clientX - r.left) * dpr : cv.width / 2, py = e ? (e.clientY - r.top) * dpr : cv.height / 2;
+  const ns = Math.min(Math.max(view.s * f, 0.05), 12);
+  view.x = px - (px - view.x) * ns / view.s; view.y = py - (py - view.y) * ns / view.s; view.s = ns; draw();
+}
+function hover(e) {
+  const p = toImg(e), tip = $("tip");
+  if (p.x < 0 || p.y < 0 || p.x >= SW() || p.y >= SH()) { tip.hidden = true; return; }
+  let hit = null;
+  if (show.box) for (const b of B) {
+    if (b[5] < params.conf_thr) continue;
+    if (Math.abs(p.x - b[0]) <= b[2] / 2 + 2 && Math.abs(p.y - b[1]) <= b[3] / 2 + 2) { if (!hit || b[5] > hit[5]) hit = b; }
+  }
+  let html;
+  if (hit) {
+    html = `<b>Boulder</b><br>confidence ${hit[5].toFixed(3)}<br>diameter ${hit[4].toFixed(2)} m (${hit[2].toFixed(0)}×${hit[3].toFixed(0)} px)<br>${hit[6] == null ? `pixel ${hit[0].toFixed(0)}, ${hit[1].toFixed(0)}` : `${Math.abs(hit[6]).toFixed(5)}°${hit[6] < 0 ? "S" : "N"} ${hit[7].toFixed(5)}°E`}`;
+  } else {
+    const cp = params.cell_m / scene.m_per_px, r = Math.floor(p.y / cp), c = Math.floor(p.x / cp), k = r * grid.cols + c;
+    const lab = ["Safe", "Caution", "Unsafe"][grid.cls[k]];
+    html = `<b>${lab}</b> · cell ${params.cell_m} m<br>largest boulder ${grid.maxd[k] ? grid.maxd[k].toFixed(2) + " m" : "none"}<br>density ${grid.dens[k].toFixed(2)} /100 m²<br>area covered ${(grid.cfa[k] * 100).toFixed(1)}%`;
+  }
+  tip.innerHTML = html; tip.hidden = false;
+  const sw = stage.clientWidth, tw = tip.offsetWidth;
+  tip.style.left = Math.min(p.cx + 14, sw - tw - 6) + "px"; tip.style.top = (p.cy + 14) + "px";
+}
+
+function toggle(id, key) { $(id).addEventListener("click", () => { show[key] = !show[key]; $(id).setAttribute("aria-pressed", show[key]); draw(); }); }
+toggle("tHaz", "haz"); toggle("tBox", "box"); toggle("tSite", "site");
+$("tFit").onclick = fit; $("tIn").onclick = () => zoomAt(null, 1.5); $("tOut").onclick = () => zoomAt(null, 1 / 1.5);
+
+const SL = [["conf", "conf_thr", "oConf", v => v.toFixed(2)], ["dCau", "d_caution", "oDCau", v => v.toFixed(1) + " m"], ["dUns", "d_unsafe", "oDUns", v => v.toFixed(1) + " m"],
+  ["nCau", "dens_caution", "oNCau", v => v.toFixed(1)], ["nUns", "dens_unsafe", "oNUns", v => v.toFixed(1)], ["cell", "cell_m", "oCell", v => v.toFixed(1) + " m"], ["foot", "footprint_m", "oFoot", v => v.toFixed(1) + " m"]];
+function syncSliders() { for (const [id, k, o, f] of SL) { $(id).value = params[k]; $(o).textContent = f(params[k]); } }
+let pending = 0;
+for (const [id, k, o, f] of SL) $(id).addEventListener("input", () => {
+  params[k] = parseFloat($(id).value);
+  if (k === "d_caution" && params.d_unsafe < params.d_caution) params.d_unsafe = params.d_caution;
+  if (k === "d_unsafe" && params.d_caution > params.d_unsafe) params.d_caution = params.d_unsafe;
+  if (k === "dens_caution" && params.dens_unsafe < params.dens_caution) params.dens_unsafe = params.dens_caution;
+  if (k === "dens_unsafe" && params.dens_caution > params.dens_unsafe) params.dens_caution = params.dens_unsafe;
+  syncSliders(); setPreset(null);
+  cancelAnimationFrame(pending); pending = requestAnimationFrame(computeHazard);
+});
+function setPreset(name) {
+  document.querySelectorAll("#presets button").forEach(b => b.setAttribute("aria-pressed", b.dataset.p === name));
+  if (name) { Object.assign(params, PRESETS[name]); syncSliders(); computeHazard(); }
+}
+document.querySelectorAll("#presets button").forEach(b => b.addEventListener("click", () => setPreset(b.dataset.p)));
+
+function esc(t) { return String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+function loadScene(i) {
+  scene = DATA.scenes[i]; B = scene.boulders;
+  document.querySelectorAll("#sceneSel button").forEach((b, k) => b.setAttribute("aria-pressed", k === i));
+  $("title").textContent = scene.title;
+  const bits = [`<span class="mono">${esc(scene.product)}</span>`];
+  if (scene.start_time) bits.push(`${esc(scene.start_time.slice(0, 16).replace("T", " "))} UTC`);
+  bits.push(`<span class="mono">${(+scene.m_per_px).toFixed(3).replace(/0+$/, "")} m/px</span>`);
+  bits.push(`${(SW() * scene.m_per_px / 1000).toFixed(2)} × ${(SH() * scene.m_per_px / 1000).toFixed(2)} km`);
+  if (scene.sun_elevation_deg != null) bits.push(`sun ${scene.sun_elevation_deg.toFixed(1)}° elev.`);
+  $("subtitle").innerHTML = bits.join(" · ");
+  $("north").textContent = scene.corners ? `${Math.abs(scene.corners.lat[0]).toFixed(4)}°${scene.corners.lat[0] < 0 ? "S" : "N"} ${scene.corners.lon[0].toFixed(4)}°E (top-left)` : "no geolocation";
+  $("warns").innerHTML = (scene.warnings || []).map(w => `<div class="warn">${esc(w)}</div>`).join("");
+  $("dls").innerHTML = scene.files ? Object.entries(scene.files).map(([k, u]) => `<a href="${u}" download>Download ${k.toUpperCase()}</a>`).join("") : "";
+  $("rLo").textContent = (scene.detector.score_floor || 0.2).toFixed(2);
+  $("sceneNote").textContent = `${B.length.toLocaleString()} candidate boulders were detected by the ${scene.detector.weights === "finetuned" ? "fine-tuned" : "Hugging Face"} model (confidence ≥ ${scene.detector.score_floor}). Curve shows how many boulders at or above each diameter pass the current confidence threshold; dashed lines mark the caution and unsafe size thresholds. Boulders under ~1 m (4 px) cannot be resolved at this image resolution.`;
+  if (!params) params = Object.assign({}, scene.default_params);
+  syncSliders();
+  img = new Image();
+  img.onload = () => { resize(); fit(); computeHazard(); };
+  img.src = scene.image;
+}
+
+function buildSceneButtons() {
+  $("sceneSel").innerHTML = "";
+  DATA.scenes.forEach((s, i) => {
+    const b = document.createElement("button"); b.textContent = s.short || s.title; b.onclick = () => loadScene(i);
+    $("sceneSel").appendChild(b);
+  });
+  $("sceneSel").hidden = DATA.scenes.length < 2;
+}
+buildSceneButtons();
+
+/* ---------- upload (served by `python -m boulder.server`) ---------- */
+let upFiles = [];
+if (DATA.server) {
+  $("upCard").hidden = false;
+  const pick = fl => {
+    upFiles = [...fl];
+    $("upList").textContent = upFiles.map(f => `${f.name} (${(f.size / 1e6).toFixed(1)} MB)`).join("\n");
+    const hasXml = upFiles.some(f => /\.xml$/i.test(f.name));
+    $("upRes").placeholder = hasXml ? "from label" : "e.g. 0.25";
+    $("upGo").disabled = !upFiles.some(f => !/\.xml$/i.test(f.name));
+  };
+  $("drop").onclick = () => $("upFiles").click();
+  $("drop").onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("upFiles").click(); } };
+  $("upFiles").onchange = e => pick(e.target.files);
+  ["dragenter", "dragover"].forEach(t => $("drop").addEventListener(t, e => { e.preventDefault(); $("drop").classList.add("over"); }));
+  ["dragleave", "drop"].forEach(t => $("drop").addEventListener(t, e => { e.preventDefault(); $("drop").classList.remove("over"); }));
+  $("drop").addEventListener("drop", e => pick(e.dataTransfer.files));
+  $("upCard").addEventListener("submit", async e => {
+    e.preventDefault();
+    const imgF = upFiles.find(f => !/\.xml$/i.test(f.name)), xmlF = upFiles.find(f => /\.xml$/i.test(f.name));
+    const res = parseFloat($("upRes").value);
+    const msg = $("upMsg"); msg.classList.remove("err");
+    if (!xmlF && !(res > 0)) { msg.textContent = "Enter the resolution in m/px, or include the image's PDS4 .xml label."; msg.classList.add("err"); return; }
+    const fd = new FormData(); fd.append("image", imgF);
+    if (xmlF) fd.append("label", xmlF);
+    if (res > 0) fd.append("m_per_px", res);
+    if ($("upTitle").value.trim()) fd.append("title", $("upTitle").value.trim());
+    $("upGo").disabled = true; $("upProg").hidden = false; $("upProg").firstElementChild.style.width = "0";
+    msg.textContent = "Uploading…";
+    try {
+      const r = await fetch("/api/analyze", { method: "POST", body: fd });
+      if (!r.ok) throw new Error(`upload failed (${r.status})`);
+      const { job } = await r.json();
+      for (;;) {
+        await new Promise(ok => setTimeout(ok, 800));
+        const j = await (await fetch(`/api/jobs/${job}`)).json();
+        $("upProg").firstElementChild.style.width = (j.progress * 100) + "%";
+        msg.textContent = j.message;
+        if (j.status === "error") throw new Error(j.message);
+        if (j.status === "done") {
+          DATA.scenes.push(Object.assign({ short: j.scene.title }, j.scene));
+          buildSceneButtons(); loadScene(DATA.scenes.length - 1); break;
+        }
+      }
+    } catch (err) { msg.textContent = "Analysis failed: " + err.message; msg.classList.add("err"); }
+    finally { $("upGo").disabled = false; }
+  });
+}
+new ResizeObserver(() => { const had = cv.width; resize(); if (!had) fit(); }).observe(stage);
+renderEval();
+loadScene(0);
+</script>
