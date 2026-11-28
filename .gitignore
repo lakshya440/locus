@@ -10,3 +10,6 @@ __pycache__/
 # Per-run uploads and generated analysis outputs
 /outputs/uploads/
 /outputs/eval/
+
+# Runtime logs
+/outputs/logs/
