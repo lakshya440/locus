@@ -240,6 +240,12 @@ details.card > .body { padding: 0 18px 18px; display: flex; flex-direction: colu
 .m3d-loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font: 13px var(--f-mono); }
 @media (max-width: 600px) { .modal { padding: 0; } .m3d-box { border-radius: 0; height: 100%; } .m3d-help { display: none; } }
 
+.slope-note { position: absolute; top: 58px; left: 12px; max-width: min(460px, calc(100% - 24px)); z-index: 6; background: rgba(8,11,16,.96); border: 1px solid rgba(156,194,255,.35); border-radius: 12px; padding: 12px 14px; font-size: 13px; color: #c9d1de; box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+.slope-note b { color: #fff; display: block; margin-bottom: 4px; }
+.slope-note span { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.toolbar button.na { opacity: .55; text-decoration: line-through; text-decoration-color: rgba(255,255,255,.35); }
+#slopeCtl.off .ctl { opacity: .45; }
+.linkish { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
 .gal { margin: 0; display: flex; flex-direction: column; gap: 8px; }
 .gal-img { aspect-ratio: 1; background: var(--img-bg); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
@@ -373,7 +379,7 @@ footer p { margin: 0; max-width: 760px; }
               <button id="tHaz" aria-pressed="true">Hazard</button>
               <button id="tBox" aria-pressed="true">Boulders</button>
               <button id="tSite" aria-pressed="true">Best site</button>
-              <button id="tSlope" aria-pressed="false" hidden>Slope</button>
+              <button id="tSlope" aria-pressed="false">Slope</button>
               <button id="tShadow" aria-pressed="false" hidden>Shadow</button>
               <button id="tCrater" aria-pressed="true" hidden>Craters</button>
             </div>
@@ -386,6 +392,10 @@ footer p { margin: 0; max-width: 760px; }
           <div class="scalebar" id="scalebar"><span></span><i></i></div>
           <div class="north" id="north"></div>
           <div class="tip" id="tip" hidden></div>
+          <div class="slope-note" id="slopeNote" hidden role="status">
+            <b>No elevation model for this scene.</b> Slope is measured from a DEM (elevation model), not from the photo.
+            <span id="slopeNoteActs"></span>
+          </div>
         </div>
 
         <div class="rail">
@@ -414,7 +424,7 @@ footer p { margin: 0; max-width: 760px; }
               <dt>Boulders counted</dt><dd id="sN">–</dd>
               <dt>Largest boulder</dt><dd id="sMax">–</dd>
               <dt>Mean density</dt><dd id="sDen">–</dd>
-              <dt id="rowSlope" hidden>Steep ground</dt><dd id="rowSlopeV" hidden><span id="sSlope">–</span></dd>
+              <dt id="rowSlope">Steep ground</dt><dd id="rowSlopeV"><span id="sSlope">–</span></dd>
               <dt id="rowShadow" hidden>Shadow</dt><dd id="rowShadowV" hidden><span id="sShadow">–</span></dd>
               <dt id="rowCrater" hidden>Craters</dt><dd id="rowCraterV" hidden><span id="sCrater">–</span></dd>
             </dl>
@@ -471,6 +481,7 @@ footer p { margin: 0; max-width: 760px; }
               <div id="terrCtl" hidden>
                 <div class="group-title" style="margin-bottom:8px">Terrain</div>
                 <div id="slopeCtl" style="display:flex;flex-direction:column;gap:12px">
+                  <p class="note" id="slopeOff" hidden>Slope needs an elevation model (DEM) for this scene. <button type="button" class="linkish" onclick="explainSlope()">How to add one</button></p>
                   <div class="ctl"><label for="sCau">Caution if slope ≥</label><output id="oSCau"></output>
                     <input type="range" id="sCau" min="1" max="30" step="0.5"></div>
                   <div class="ctl"><label for="sUns">Unsafe if slope ≥</label><output id="oSUns"></output>
@@ -810,7 +821,7 @@ function updateReadouts() {
   const areaM2 = SW() * SH() * scene.m_per_px ** 2;
   $("sDen").textContent = (grid.n / areaM2 * 100).toFixed(2) + " /100 m²";
   const pctOf = (a, f) => { if (!a) return null; let k = 0; for (const v of a) if (f(v)) k++; return k / a.length * 100; };
-  $("rowSlope").hidden = $("rowSlopeV").hidden = !grid.slope;
+  if (!grid.slope) $("sSlope").innerHTML = `<button type="button" class="linkish" onclick="explainSlope()">needs a DEM</button>`;
   if (grid.slope) $("sSlope").textContent = `${pctOf(grid.slope, v => v >= params.slope_unsafe).toFixed(1)}% ≥ ${params.slope_unsafe}° · max ${scene.terrain.slope_max}°`;
   $("rowShadow").hidden = $("rowShadowV").hidden = !grid.shadow;
   if (grid.shadow) $("sShadow").textContent = `${scene.terrain.shadow_pct.toFixed(1)}% of image`;
@@ -920,7 +931,26 @@ function hover(e) {
   tip.style.left = Math.min(p.cx + 14, sw - tw - 6) + "px"; tip.style.top = (p.cy + 14) + "px";
 }
 
-function toggle(id, key) { $(id).addEventListener("click", () => { show[key] = !show[key]; $(id).setAttribute("aria-pressed", show[key]); draw(); }); }
+function toggle(id, key) { $(id).addEventListener("click", () => {
+  if (key === "slope" && !(TR && TR.slope)) { explainSlope(); return; }
+  show[key] = !show[key]; $(id).setAttribute("aria-pressed", show[key]); draw(); }); }
+/* slope needs an elevation model: say so, and offer a scene / test image that has one */
+function slopeExample() {
+  const i = DATA.scenes.map((s, k) => [s, k]).reverse().find(([s]) => s.terrain && s.terrain.slope);
+  if (i) return { label: `Open “${i[0].short || i[0].title}” (has a DEM)`, run: () => loadScene(i[1]) };
+  const t = (DATA.tests || []).find(t => /DEM/.test(t.label));
+  if (t && DATA.server) return { label: "Run the Aristarchus test (image + DEM)", run: () => { $("testSel").value = t.path; $("testSel").dispatchEvent(new Event("change")); $("upCard").requestSubmit(); } };
+  return null;
+}
+function explainSlope() {
+  const ex = slopeExample(), acts = $("slopeNoteActs");
+  acts.innerHTML = "";
+  if (ex) { const b = document.createElement("button"); b.type = "button"; b.className = "btn sm"; b.textContent = ex.label; b.onclick = () => { $("slopeNote").hidden = true; ex.run(); }; acts.append(b); }
+  if (DATA.server) { const u = document.createElement("button"); u.type = "button"; u.className = "btn ghost sm"; u.textContent = "Upload a DEM";
+    u.onclick = () => { $("slopeNote").hidden = true; $("upCard").scrollIntoView({ behavior: "smooth", block: "center" }); setTimeout(() => $("upDem").focus(), 500); }; acts.append(u); }
+  const c = document.createElement("button"); c.type = "button"; c.className = "btn ghost sm"; c.textContent = "Close"; c.onclick = () => $("slopeNote").hidden = true; acts.append(c);
+  $("slopeNote").hidden = false;
+}
 toggle("tHaz", "haz"); toggle("tBox", "box"); toggle("tSite", "site");
 toggle("tSlope", "slope"); toggle("tShadow", "shadow"); toggle("tCrater", "crater");
 $("tFit").onclick = fit; $("tIn").onclick = () => zoomAt(null, 1.5); $("tOut").onclick = () => zoomAt(null, 1 / 1.5);
@@ -975,8 +1005,14 @@ function loadScene(i) {
   syncSliders();
   CR = scene.craters || null; TR = null; layerCanvas.slope = layerCanvas.shadow = null;
   const t = scene.terrain;
-  $("tSlope").hidden = !(t && t.slope); $("tShadow").hidden = !t; $("tCrater").hidden = !CR;
-  $("terrCtl").hidden = !t && !CR; $("slopeCtl").hidden = !(t && t.slope); $("craterCtl").hidden = !CR;
+  const hasSlope = !!(t && t.slope);
+  $("tSlope").classList.toggle("na", !hasSlope); $("tSlope").title = hasSlope ? "Slope from the elevation model" : "This scene has no elevation model (DEM)";
+  if (!hasSlope) { show.slope = false; $("tSlope").setAttribute("aria-pressed", "false"); }
+  $("slopeNote").hidden = true;
+  $("tShadow").hidden = !t; $("tCrater").hidden = !CR;
+  $("terrCtl").hidden = false; $("craterCtl").hidden = !CR;
+  $("slopeCtl").classList.toggle("off", !hasSlope); $("sCau").disabled = $("sUns").disabled = !hasSlope;
+  $("slopeOff").hidden = hasSlope;
   renderGallery();
   const token = {}; loadScene.token = token;
   img = new Image();

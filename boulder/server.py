@@ -272,7 +272,7 @@ def _run_job(job_id: str, a: dict):
             if win_h < lab.lines or win_w < lab.samples:
                 warnings.append(f"Frame is {lab.samples}x{lab.lines} px; analysed lines {l0}-{l0 + win_h}, "
                                 f"samples {s0}-{s0 + win_w}. Set a window to analyse another part.")
-            m = lab.m_per_px; scale = 1.0
+            m = lab.m_per_px; scale = 1.0; img_r = None
         else:
             img_r = None; l0 = s0 = 0; scale = 1.0; dem_r = None
             if a["img_path"].suffix.lower() in (".tif", ".tiff"):
@@ -342,6 +342,12 @@ def _run_job(job_id: str, a: dict):
                         sun_azimuth_deg=lab.sun_azimuth_deg, source="PDS4 label", window=dict(line0=l0, sample0=s0))
             if lab.corners:
                 geo = lambda ln, sm: pixel_to_latlon(lab, (ln + l0) * scale, (sm + s0) * scale)
+        # a DEM for an image that has lat/lon but no map projection: place it by lat/lon, refine by terrain shading
+        if a.get("dem_path") and geo is not None and (img_r is None or img_r.crs is None):
+            j.update(message="Aligning elevation model")
+            a["dem"], a["dem_res_m"], note = T.dem_for_geolocated(
+                a["dem_path"], img, geo, m, meta.get("sun_azimuth_deg"), meta.get("sun_elevation_deg"))
+            warnings = [w for w in warnings if "stretched over the image footprint" not in w] + [note]
         cd = crater_detector()
         boulders_on = a.get("detect_boulders", True)
         j.update(message="Detecting " + " and ".join(w for w, on in (("boulders", boulders_on), ("craters", cd)) if on),

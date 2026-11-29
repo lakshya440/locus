@@ -85,7 +85,10 @@ def analyze(img: np.ndarray, m_per_px: float, out_dir: Path, detector, *, name: 
 
     t = time.time()
     steps = 1 + (crater_detector is not None)
-    sub = (lambda k: (lambda done, total: progress(done + k * total, total * steps))) if progress else (lambda k: False)
+    if callable(progress):   # one progress bar across the boulder and crater passes
+        sub = lambda k: (lambda done, total: progress(done + k * total, total * steps))
+    else:                    # True -> print tile progress, False/None -> silent
+        sub = lambda k: bool(progress)
     if detect_boulders:
         tile = min(500, H, W)
         d = detector.predict_tiled(img, tile=tile, overlap=min(64, tile // 4), batch=4, progress=sub(0))

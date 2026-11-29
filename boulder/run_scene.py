@@ -27,7 +27,7 @@ DEFAULT_PRODUCT = ("ch2_ohr_ncp_20230823T1647285085_d_img_n18/data/calibrated/20
                    "ch2_ohr_ncp_20230823T1647285085_d_img_n18.img")
 
 
-def run_ohrc(name, product, line, sample, size, detector, title=None, markers=None):
+def run_ohrc(name, product, line, sample, size, detector, title=None, markers=None, dem_path=None, craters=None):
     label = read_label(product)
     l0 = max(0, min(label.lines - size, line - size // 2))
     s0 = max(0, min(label.samples - size, sample - size // 2))
@@ -37,8 +37,21 @@ def run_ohrc(name, product, line, sample, size, detector, title=None, markers=No
                 sun_azimuth_deg=label.sun_azimuth_deg, source="Chandrayaan-2 OHRC (ISRO), via HF kallmesid/raw-lunar-ohrc",
                 window=dict(line0=l0, sample0=s0))
     geo = (lambda ln, sm: pixel_to_latlon(label, ln + l0, sm + s0)) if label.corners else None
-    return analyze(img, label.m_per_px, ROOT / "outputs" / "scenes" / name, detector, name=name,
-                   title=title or name, meta=meta, geo=geo, markers=markers, progress=True)
+    dem = dem_res = None; extra = []
+    if dem_path:
+        if geo is None:
+            raise SystemExit("this OHRC label has no corner coordinates, so a DEM cannot be placed")
+        from . import terrain as T
+        dem, dem_res, note = T.dem_for_geolocated(dem_path, img, geo, label.m_per_px, label.sun_azimuth_deg, label.sun_elevation_deg)
+        meta["dem_source"] = Path(dem_path).name; extra.append(note); print(f"[{name}] {note}")
+    s = analyze(img, label.m_per_px, ROOT / "outputs" / "scenes" / name, detector, name=name,
+                title=title or name, meta=meta, geo=geo, markers=markers, progress=True,
+                dem=dem, dem_res_m=dem_res, crater_detector=craters)
+    if extra:
+        import json
+        s["warnings"] = extra + s["warnings"]
+        (ROOT / "outputs" / "scenes" / name / "scene.json").write_text(json.dumps(s))
+    return s
 
 
 def run_image(name, path, m_per_px, detector, title=None, dem_path=None, craters=None):
@@ -89,7 +102,7 @@ def main():
     else:
         if a.line is None or a.sample is None:
             ap.error("--line and --sample are required for OHRC frames")
-        s = run_ohrc(a.name, a.product, a.line, a.sample, a.size, det, a.title)
+        s = run_ohrc(a.name, a.product, a.line, a.sample, a.size, det, a.title, dem_path=a.dem, craters=cd)
     print(f"[{a.name}] {len(s['boulders'])} boulders, hazard {s['summary']}, {s['runtime_s']} s")
 
 

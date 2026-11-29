@@ -79,6 +79,20 @@ image the model finds craters of roughly 5-200 m; smaller ones are not reliably 
   scene median, cleaned with a 3×3 opening. The local test keeps dark mare / bright highland albedo from
   counting as shadow. Cells ≥ 30 % shadow are caution, ≥ 70 % unsafe (shadowed ground can't be inspected).
 
+**Images with only corner coordinates** (Chandrayaan-2 OHRC, PNG + PDS4 label): the DEM is sampled at each
+pixel's lat/lon, then shifted to where a shaded relief of the DEM (lit like the image) best matches the image
+(normalised cross-correlation, ≤150 m search). The shift is used only if it clearly improves the match;
+otherwise the label coordinates are kept and the page warns that slopes may be offset by tens of metres.
+
+The demo scenes use the LRO NAC DTM of the Chandrayaan-3 landing site (`NAC_DTM_VIKRAMSITE1`, 3 m/px):
+
+```bash
+python -m boulder.run_scene --name vikram_site --line 48378 --sample 5911 --size 4096 \
+    --title "Chandrayaan-3 landing area" --dem data/dtm/NAC_DTM_VIKRAMSITE1_window.tif
+```
+
+Scenes without any DEM keep the Slope controls visible but disabled, with a link to a scene or test that has one.
+
 Test pair: `test/aristarchus/fetch_aristarchus.py` reads a 3.2 km window of an LRO NAC orthophoto
 (0.9 m/px) and its NAC DTM (3 m/px, ~1 km relief, Aristarchus crater rim) straight from the PDS server
 through rasterio `/vsicurl/` windowed reads.

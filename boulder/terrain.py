@@ -206,3 +206,101 @@ def save_layers(t: dict, out_dir: Path) -> dict:
                     slope_max=round(float(np.nanmax(sf)), 1), slope_mean=round(float(np.nanmean(sf)), 2),
                     steep_pct_10=round(float(np.nanmean(sf >= 10) * 100), 2))
     return meta
+
+
+def align_by_geo(path, geo, shape, step: int = 32, margin_m: float = 600.0) -> np.ndarray:
+    """Sample a DEM onto an image that has only approximate lat/lon (e.g. OHRC corner coordinates).
+
+    geo(lines, samples) -> (lat, lon) for image pixels. The DEM window under the image (plus a margin) is
+    read with rasterio, and every image pixel is mapped through lat/lon -> DEM CRS -> DEM pixel."""
+    import rasterio
+    from rasterio.warp import transform as warp
+    from rasterio.windows import Window, from_bounds
+    H, W = shape
+    ys = np.minimum(np.arange(0, H + step, step), H - 1).astype(float)
+    xs = np.minimum(np.arange(0, W + step, step), W - 1).astype(float)
+    gl, gs = np.meshgrid(ys, xs, indexing="ij")
+    lat, lon = geo(gl.ravel(), gs.ravel())
+    lon = (np.asarray(lon) + 180) % 360 - 180
+    with rasterio.open(path) as d:
+        X, Y = warp(MOON_GEOG, d.crs, lon.tolist(), np.asarray(lat).tolist())
+        X, Y = np.asarray(X), np.asarray(Y)
+        w = from_bounds(X.min() - margin_m, Y.min() - margin_m, X.max() + margin_m, Y.max() + margin_m, transform=d.transform)
+        w = w.round_offsets().round_lengths().intersection(Window(0, 0, d.width, d.height))
+        r = read_raster(path, window=w)
+    inv = ~r.transform
+    col, row = inv * (X, Y)
+    cmap = cv2.resize((np.asarray(col) - 0.5).reshape(gl.shape).astype(np.float32), (W, H), interpolation=cv2.INTER_LINEAR)
+    rmap = cv2.resize((np.asarray(row) - 0.5).reshape(gl.shape).astype(np.float32), (W, H), interpolation=cv2.INTER_LINEAR)
+    src = r.data
+    valid = np.isfinite(src).astype(np.float32)
+    z = cv2.remap(np.nan_to_num(src, nan=0.0), cmap, rmap, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    v = cv2.remap(valid, cmap, rmap, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    z[v < 0.999] = np.nan
+    return z, dict(res_m=r.res_m, cmap=cmap, rmap=rmap, src=src)
+
+
+def coregister(img: np.ndarray, dem_info: dict, sun_az: float | None, sun_el: float | None, m_per_px: float,
+               max_shift_m: float = 150.0, min_gain: float = 0.10):
+    """Refine the DEM placement: shift it so a shaded relief of the DEM (lit like the image) best matches the image.
+
+    Searches shifts up to `max_shift_m` with normalised cross-correlation (cv2.matchTemplate) at about DEM
+    resolution, for the plausible sun-azimuth conventions. The shift is applied only if it beats the unshifted
+    placement by `min_gain`, so a weak match never makes things worse than the label geolocation.
+    Returns (dem or None, info)."""
+    src, cmap, rmap, dres = dem_info["src"], dem_info["cmap"], dem_info["rmap"], dem_info["res_m"]
+    H, W = img.shape
+    f = max(1, int(round(dres / m_per_px)))
+    h, w = H // f, W // f
+    im = cv2.resize(img.astype(np.float32), (w, h), interpolation=cv2.INTER_AREA)
+    # image px -> DEM px is close to affine over a scene; fit it and extend it over a padded search area
+    ys, xs = np.mgrid[0:H:max(1, H // 16), 0:W:max(1, W // 16)]
+    A = np.c_[xs.ravel(), ys.ravel(), np.ones(xs.size)]
+    kc = np.linalg.lstsq(A, cmap[ys, xs].ravel(), rcond=None)[0]; kr = np.linalg.lstsq(A, rmap[ys, xs].ravel(), rcond=None)[0]
+    P = max(2, int(max_shift_m / (m_per_px * f)))
+    gy, gx = np.mgrid[-P:h + P, -P:w + P].astype(np.float32) * f + f / 2
+    cm = (kc[0] * gx + kc[1] * gy + kc[2]).astype(np.float32); rm = (kr[0] * gx + kr[1] * gy + kr[2]).astype(np.float32)
+    srcf = np.nan_to_num(src, nan=float(np.nanmedian(src)))
+    el = max(sun_el if sun_el is not None else 20.0, 5.0)
+    tmpl = cv2.GaussianBlur(im, (0, 0), 1.0)
+    best = None
+    for az in ([sun_az, (360 - sun_az) % 360, (sun_az + 180) % 360, (540 - sun_az) % 360] if sun_az is not None else [0, 90, 180, 270]):
+        hs = cv2.GaussianBlur(hillshade(srcf, dres, azimuth=az, altitude=el).astype(np.float32), (0, 0), 0.7)
+        big = cv2.remap(hs, cm, rm, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+        res = cv2.matchTemplate(big, tmpl, cv2.TM_CCOEFF_NORMED)
+        _, mx, _, loc = cv2.minMaxLoc(res)
+        if best is None or mx > best[0]:
+            best = (mx, loc, float(res[P, P]), az)
+    score, (bx, by), zero, az = best
+    dx, dy = (bx - P) * f, (by - P) * f           # image px: DEM content must move by (-dx, -dy)
+    info = dict(score=round(float(score), 3), score_unshifted=round(zero, 3), shift_px=[int(dx), int(dy)],
+                shift_m=round(float(np.hypot(dx, dy) * m_per_px), 1), hillshade_azimuth=round(float(az), 1), applied=False)
+    if score - zero < min_gain:
+        return None, info
+    M = np.float32([[1, 0, dx], [0, 1, dy]])       # image pixel (x, y) shows DEM location (x + dx, y + dy)
+    cm2 = cv2.warpAffine(cmap, M, (W, H), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
+    rm2 = cv2.warpAffine(rmap, M, (W, H), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
+    # extrapolate beyond the original map edge with the affine fit
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    cm2 = (kc[0] * (xx + dx) + kc[1] * (yy + dy) + kc[2]).astype(np.float32)
+    rm2 = (kr[0] * (xx + dx) + kr[1] * (yy + dy) + kr[2]).astype(np.float32)
+    valid = np.isfinite(src).astype(np.float32)
+    z = cv2.remap(np.nan_to_num(src, nan=0.0), cm2, rm2, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    v = cv2.remap(valid, cm2, rm2, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    z[v < 0.999] = np.nan
+    info["applied"] = True
+    return z, info
+
+
+def dem_for_geolocated(path, img, geo, m_per_px, sun_az=None, sun_el=None):
+    """DEM for an image located only by lat/lon (OHRC corners etc.): place by lat/lon, then refine by matching
+    the DEM's shaded relief to the image. Returns (dem aligned to img, dem_res_m, note for the user)."""
+    dem, info = align_by_geo(path, geo, img.shape)
+    if not np.isfinite(dem).any():
+        return dem, info["res_m"], "The elevation model does not cover this image."
+    refined, ci = coregister(img, info, sun_az, sun_el, m_per_px)
+    if refined is not None:
+        return refined, info["res_m"], (f"Elevation model placed by the image's corner coordinates, then shifted "
+                                         f"{ci['shift_m']:.0f} m to match the terrain shading (match {ci['score_unshifted']:.2f} → {ci['score']:.2f}).")
+    return dem, info["res_m"], ("Elevation model placed by the image's corner coordinates (approximate; no clear terrain "
+                                "match to refine it), so slopes may be offset by tens of metres.")
