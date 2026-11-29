@@ -13,3 +13,9 @@ __pycache__/
 
 # Runtime logs
 /outputs/logs/
+
+# Downloaded test imagery (recreate with test/*/fetch_*.py)
+/test/*/images/
+
+# macOS
+.DS_Store

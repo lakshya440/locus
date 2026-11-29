@@ -152,7 +152,7 @@ class BoulderDetector:
 
     @torch.inference_mode()
     def predict_tiled(self, img: np.ndarray, tile: int = 500, overlap: int = 64,
-                      batch: int = 4, nms_iou: float = 0.4, progress=False) -> Detections:
+                      batch: int = 4, nms_iou: float = 0.4, progress=False, nested: bool = True) -> Detections:
         """Sliding-window inference over a large image, merged with NMS.
 
         tile=500 matches the 500x500 HiRISE chips the model was trained on.
@@ -192,5 +192,7 @@ class BoulderDetector:
             return Detections(np.zeros((0, 4)), np.zeros(0))
         B = torch.cat(all_b); S = torch.cat(all_s)
         k = nms(B, S, nms_iou)
-        B, S = suppress_nested(B[k], S[k])
+        B, S = B[k], S[k]
+        if nested:  # boulders: drop small boxes inside bigger ones. Craters keep them (nested craters are real).
+            B, S = suppress_nested(B, S)
         return Detections(B.numpy(), S.numpy())

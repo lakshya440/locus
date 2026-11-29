@@ -16,6 +16,8 @@ python -m boulder.evaluate --configs finetuned   # one model config only (hf_ori
 python -m boulder.finetune --epochs 30       # ~40 min on MPS; overwrites models/finetuned/boulder_frcnn_ft.pt
 python -m boulder.run_scene --name vikram_site --line 48378 --sample 5911 --size 4096   # OHRC window from HF
 python -m boulder.run_scene --name x --image img.tif --m-per-px 0.5                    # local image
+python -m boulder.run_scene --name aris --image test/aristarchus/images/ARISTARCH10_ortho.tif --dem test/aristarchus/images/ARISTARCH10_dem.tif
+python -m boulder.train_craters --minutes 45  # crater model -> models/craters/crater_frcnn.pt (~50 min on MPS)
 python -m boulder.build_viewer               # static self-contained outputs/viewer/index.html
 ```
 
@@ -23,7 +25,7 @@ There is no test suite or linter. To check the viewer's inline JS, extract the `
 
 ## Architecture
 
-**Pipeline:** image → `detector.predict_tiled` → `hazard.boulder_table` (pixels → metres) → `hazard.hazard_grid` → files + `scene.json`. `boulder/analyze.py:analyze()` is the single entry point, shared by the CLI (`run_scene.py`) and the web server (`server.py`).
+**Pipeline:** image → `detector.predict_tiled` (boulders, and craters with the crater model) → `hazard.boulder_table` (pixels → metres) → `terrain.terrain_layers` (shadow; slope when a DEM is given) → `hazard.hazard_grid` → files + `scene.json`. `boulder/analyze.py:analyze()` is the single entry point, shared by the CLI (`run_scene.py`) and the web server (`server.py`).
 
 **Two weight modes with different preprocessing** (`detector.BoulderDetector`):
 - `weights="hf"`: the released `Mirali33/mars-bench-boulder-detection` checkpoint. To reproduce its training pipeline it must be fed images resized to 224 px and ImageNet-normalized *before* torchvision normalizes again internally (double normalization). Feeding raw images silently degrades it.
@@ -32,6 +34,10 @@ There is no test suite or linter. To check the viewer's inline JS, extract the `
 **Checkpoint loading safety:** both checkpoints are pickles. They are loaded with `torch.load(weights_only=True)` and an explicit allowlist of the OmegaConf/collections classes they reference (`_safe_load`). Do not switch to `weights_only=False` or set `TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD`.
 
 **Tiled inference:** 500 px tiles with 64 px overlap (matches the 500×500 training chips). Boxes cut by interior tile edges are dropped. Results are merged with NMS and then `suppress_nested`, which removes small boxes inside bigger ones that plain NMS misses.
+
+**Terrain grid:** `terrain.terrain_layers` pools slope (max) and shadow (mean) onto a ≤1024 px grid saved as `slope.png` (uint8, 0.25°/unit), `shadow.png` (fraction ×255) and `dem.png` (R/G = 16-bit elevation between `dem_min`/`dem_max`, B = valid). Python (`hazard.quantize_terrain`) and the viewer read the same quantised values and the same cell→pixel index rule, so both produce identical maps. Crater rows in `scene.json` use the boulder row layout.
+
+**Crater model:** `Darshleen01/crater-boulder-moon-*` has only one category (crater) despite the name. `train_craters.py` trains on it from the boulder checkpoint; it is loaded through `BoulderDetector(weights="finetuned", ckpt=...)`, which reads `min_size`/`anchor_sizes` from the checkpoint. Tiled crater inference uses `nested=False` so nested craters are kept.
 
 **Hazard logic exists twice:** `boulder/hazard.py` (Python, used for exports and `summary`) and `computeHazard()` in `viewer/template.html` (JS, so sliders update live). Keep the rules in sync when changing either. The viewer also computes a "best site" with a chamfer distance transform. Boulder rows in `scene.json` are positional arrays: `[x, y, w_px, h_px, diameter_m, confidence, lat, lon]`.
 
@@ -43,4 +49,4 @@ There is no test suite or linter. To check the viewer's inline JS, extract the `
 
 `evaluate.py` uses `Mirali33/mb-boulder_det` (Mars HiRISE, 0.25 m/px). The confidence threshold is chosen on `val` and then frozen for `test`; `test` is never used for training or selection. Diameter is `mean(w, h) × m_per_px`, the same convention used in `hazard.py`. There is no labelled lunar boulder data, so lunar accuracy is not measured. Don't describe the test numbers as lunar accuracy.
 
-The similarly named `Gurveer05/moon-crater-boulder-detection-yolov5` (and the `Darshleen01/crater-boulder-moon-*` datasets) detect **craters only** (single class `crater`), so they are not suitable boulder models.
+The similarly named `Gurveer05/moon-crater-boulder-detection-yolov5` (and the `Darshleen01/crater-boulder-moon-*` datasets) detect **craters only** (single class `crater`), so they are not suitable boulder models; the dataset is used only for the separate crater model.

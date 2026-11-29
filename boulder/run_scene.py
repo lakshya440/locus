@@ -6,6 +6,12 @@
   # any local image (PNG/JPG/TIFF) at a known resolution
   python -m boulder.run_scene --name my_scene --image path/to/image.tif --m-per-px 0.5
 
+  # GeoTIFF orthophoto + DEM (NAC / TMC DTM): resolution, lat/lon and alignment come from rasterio
+  python -m boulder.run_scene --name aristarchus --image test/aristarchus/images/ARISTARCH10_ortho.tif \
+      --dem test/aristarchus/images/ARISTARCH10_dem.tif
+
+Craters are detected too when models/craters/crater_frcnn.pt exists (python -m boulder.train_craters).
+
 Outputs go to outputs/scenes/<name>/ (image.jpg, detections.csv/.geojson, hazard.png, scene.json).
 """
 from __future__ import annotations
@@ -35,11 +41,31 @@ def run_ohrc(name, product, line, sample, size, detector, title=None, markers=No
                    title=title or name, meta=meta, geo=geo, markers=markers, progress=True)
 
 
-def run_image(name, path, m_per_px, detector, title=None):
-    img = load_image(Path(path))
+def run_image(name, path, m_per_px, detector, title=None, dem_path=None, craters=None):
+    from . import terrain as T
+    from .analyze import to_uint8
+    geo = None; dem = dem_res = None
+    raster = None
+    if Path(path).suffix.lower() in (".tif", ".tiff"):
+        try:
+            raster = T.read_raster(path)
+        except Exception:
+            raster = None
+    if raster is not None:
+        img = to_uint8(raster.data)
+        m_per_px = raster.res_m or m_per_px
+        geo = T.pixel_to_latlon_fn(raster.transform, raster.crs)
+    else:
+        img = load_image(Path(path))
+    if not m_per_px:
+        raise SystemExit("--m-per-px is required (the image carries no map projection in metres)")
+    if dem_path:
+        d = T.read_raster(dem_path)
+        dem = T.align(d, raster if raster is not None and raster.crs is not None else T.Raster(img.astype("float32"), None, None, None))
+        dem_res = d.res_m
     return analyze(img, m_per_px, ROOT / "outputs" / "scenes" / name, detector, name=name,
                    title=title or Path(path).stem, meta=dict(product=Path(path).name, source="user image"),
-                   progress=True)
+                   geo=geo, progress=True, dem=dem, dem_res_m=dem_res, crater_detector=craters)
 
 
 def main():
@@ -48,17 +74,18 @@ def main():
     ap.add_argument("--title")
     ap.add_argument("--weights", choices=["finetuned", "hf"], default="finetuned")
     ap.add_argument("--image", help="local PNG/JPG/TIFF instead of an OHRC frame")
-    ap.add_argument("--m-per-px", type=float, help="resolution of --image in metres per pixel")
+    ap.add_argument("--m-per-px", type=float, help="resolution of --image in metres per pixel (read from GeoTIFFs)")
+    ap.add_argument("--dem", help="elevation model GeoTIFF covering --image (slope analysis)")
     ap.add_argument("--product", default=DEFAULT_PRODUCT)
     ap.add_argument("--line", type=int, help="centre line in the OHRC frame")
     ap.add_argument("--sample", type=int, help="centre sample in the OHRC frame")
     ap.add_argument("--size", type=int, default=4096)
     a = ap.parse_args()
     det = BoulderDetector(weights=a.weights)
+    from .server import crater_detector
+    cd = crater_detector()
     if a.image:
-        if not a.m_per_px:
-            ap.error("--m-per-px is required with --image")
-        s = run_image(a.name, a.image, a.m_per_px, det, a.title)
+        s = run_image(a.name, a.image, a.m_per_px, det, a.title, dem_path=a.dem, craters=cd)
     else:
         if a.line is None or a.sample is None:
             ap.error("--line and --sample are required for OHRC frames")

@@ -1,7 +1,8 @@
 # Locus — lunar boulder detection & hazard mapping
 
-Detects boulders in high-resolution lunar orbital images, measures them in metres, and maps
-terrain as **safe / caution / unsafe** for a lander or rover, in an interactive viewer.
+Detects boulders and craters in high-resolution lunar orbital images, measures them in metres, adds
+slope (from a DEM) and shadow, and maps terrain as **safe / caution / unsafe** for a lander or rover,
+in an interactive viewer with a 3D view of the recommended landing site.
 
 ## Run it
 
@@ -17,6 +18,9 @@ In the page, use **Analyse an image** to drop in your own image:
 | PNG / JPG / TIFF (8- or 16-bit) | resolution in m/px |
 | Chandrayaan-2 OHRC `.img` + `.xml` (PDS4) | nothing — resolution, sun angle, lat/lon come from the label |
 | PNG/JPG/TIFF + its PDS4 `.xml` | nothing (resolution rescaled if the image is a downsampled browse product) |
+| GeoTIFF orthophoto (LRO NAC, Chandrayaan-2 TMC/OHRC ortho) | nothing — resolution and lat/lon come from the map projection (rasterio) |
+| + DEM GeoTIFF (NAC DTM, TMC DTM) in the *Elevation model* field | nothing — reprojected onto the image grid; adds slope |
+| a DEM GeoTIFF alone | nothing — analysed as shaded relief (slope + craters, no boulders) |
 
 Images over 64 MP are centre-cropped to 8000 × 8000 px. Results (CSV, GeoJSON) can be downloaded from the page.
 
@@ -46,6 +50,39 @@ Hugging Face — lunar accuracy is not directly measured. On lunar images many d
 confidence are texture or crater rims; raise the confidence slider for a cleaner map. Boulders under
 ~4 px (≈1 m at 0.26 m/px) cannot be resolved.
 
+## Craters (`boulder/train_craters.py`)
+
+A second Faster R-CNN, initialised from the boulder model, trained on
+[`Darshleen01/crater-boulder-moon-coco-format-small`](https://huggingface.co/datasets/Darshleen01/crater-boulder-moon-coco-format-small)
+(5,000 train chips, ~400k boxes). Despite the dataset's name, every label is category 0 = **crater**;
+there is no separate crater-boulder class, so this model finds craters only (boulders stay with the
+boulder model). The checkpoint is picked on 300 validation chips; the 1,304-chip test split (a different
+source, Roboflow "Lunar_A") is scored once at the end → `outputs/eval/craters.json`.
+
+```bash
+python -m boulder.train_craters --minutes 45      # -> models/craters/crater_frcnn.pt
+```
+
+Held-out test (1,304 lunar chips, 44,509 labelled craters; confidence threshold 0.54 chosen on validation):
+**AP50 0.526**, AP50:95 0.242, precision 0.44, recall 0.58, F1 0.50 (`outputs/eval/craters.json`).
+
+The training chips are global-mosaic tiles where craters are ~10-200 px across, so on a 0.5-1 m/px
+image the model finds craters of roughly 5-200 m; smaller ones are not reliably detected.
+
+## Terrain: slope and shadow (`boulder/terrain.py`)
+
+* **DEM** — any raster GDAL reads (GeoTIFF, PDS) via rasterio; nodata → NaN; reprojected bilinearly onto
+  the image grid when both carry a CRS, otherwise stretched over the image footprint (with a warning).
+* **Slope** — 3×3 OpenCV Sobel gradients divided by 8 × pixel size → degrees. A cell is unsafe at
+  ≥ 10° (caution ≥ 6°), both adjustable. Slopes over less than ~2 DEM pixels are not resolved.
+* **Shadow** — pixels ≤ 45 % of their local mean brightness (81 px Gaussian window) and below 0.7 × the
+  scene median, cleaned with a 3×3 opening. The local test keeps dark mare / bright highland albedo from
+  counting as shadow. Cells ≥ 30 % shadow are caution, ≥ 70 % unsafe (shadowed ground can't be inspected).
+
+Test pair: `test/aristarchus/fetch_aristarchus.py` reads a 3.2 km window of an LRO NAC orthophoto
+(0.9 m/px) and its NAC DTM (3 m/px, ~1 km relief, Aristarchus crater rim) straight from the PDS server
+through rasterio `/vsicurl/` windowed reads.
+
 ## Pixels to metres
 
 `diameter_m = mean(box width, box height) × m_per_px`, where `m_per_px` is the image's ground
@@ -56,9 +93,12 @@ from the label's corner coordinates (approximate; not a full camera model).
 
 The image is gridded into cells (default 5 m). For each cell, boulders above the confidence threshold
 whose edge lies within the footprint radius (default 5 m) give the **largest diameter** and **density**
-(boulders / 100 m²). Unsafe if largest ≥ 2 m or density ≥ 3; caution if largest ≥ 1 m or density ≥ 1;
-otherwise safe. All thresholds are sliders, with Lander and Rover presets. The viewer also marks the
-point with the largest boulder-free radius.
+(boulders / 100 m²). Unsafe if largest ≥ 2 m or density ≥ 3; caution if largest ≥ 1 m or density ≥ 1.
+When available, the cell is also raised by **slope** (steepest DEM slope in the cell, ≥ 6° / ≥ 10°),
+**shadow** (fraction of the cell, ≥ 30 % / ≥ 70 %) and **craters** (cell centre inside a crater ≥ 5 m / ≥ 30 m).
+All thresholds are sliders, with Lander and Rover presets. The viewer marks the centre of the largest
+fully safe area as the recommended landing point and shows the slope, shadow and detection layers
+side by side.
 
 ## Demo scenes (Chandrayaan-2 OHRC, 2023-08-23, 0.26 m/px)
 
@@ -81,8 +121,10 @@ boulder/detector.py     model loading (weights_only + allowlist), tiled inferenc
 boulder/evaluate.py     accuracy on held-out images
 boulder/finetune.py     fine-tuning
 boulder/ohrc.py         PDS4 label parsing, range reads, geolocation
-boulder/analyze.py      detect -> size -> hazard -> files
+boulder/analyze.py      detect -> size -> terrain -> hazard -> files
 boulder/hazard.py       hazard rules
+boulder/terrain.py      rasterio I/O, DEM alignment, Sobel slope, shadow mask, hillshade
+boulder/train_craters.py crater detector training + evaluation
 boulder/server.py       web app (upload + jobs)
 viewer/template.html    interactive viewer
 ```
